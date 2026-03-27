@@ -1,0 +1,26 @@
+[submodule "api-gateway"]
+	path = api-gateway
+	url = https://github.com/luisforni/api-gateway.git
+
+[submodule "service-transactions"]
+	path = service-transactions
+	url = https://github.com/luisforni/service-transactions.git
+
+[submodule "service-risk-engine"]
+	path = service-risk-engine
+	url = https://github.com/luisforni/service-risk-engine.git
+
+[submodule "service-llm-agents"]
+	path = service-llm-agents
+	url = https://github.com/luisforni/service-llm-agents.git
+
+[submodule "service-reporting"]
+	path = service-reporting
+	url = https://github.com/luisforni/service-reporting.git
+
+[submodule "service-auth"]
+	path = service-auth
+	url = https://github.com/luisforni/service-auth.git
+[submodule "dashboard"]
+	path = dashboard
+	url = https://github.com/luisforni/fin-agents-dashboard.git

@@ -1,0 +1,231 @@
+networks:
+  finagents-net:
+    driver: bridge
+
+volumes:
+  pgdata:
+  ollama_models:
+
+services:
+  # ─── Infrastructure ──────────────────────────────────────────
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: finagents-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-finagents}
+      POSTGRES_USER: ${POSTGRES_USER:-finagents}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-finagents} -d ${POSTGRES_DB:-finagents}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - finagents-net
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: finagents-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "9050:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - finagents-net
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: finagents-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    networks:
+      - finagents-net
+    profiles:
+      - ollama
+
+  # ─── Application Services ────────────────────────────────────
+
+  service-auth:
+    build:
+      context: ./service-auth
+      dockerfile: Dockerfile
+    container_name: finagents-service-auth
+    restart: unless-stopped
+    ports:
+      - "9001:8001"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-finagents}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-finagents}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - finagents-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8001/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  service-transactions:
+    build:
+      context: ./service-transactions
+      dockerfile: Dockerfile
+    container_name: finagents-service-transactions
+    restart: unless-stopped
+    ports:
+      - "9002:8002"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-finagents}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-finagents}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      service-auth:
+        condition: service_healthy
+    networks:
+      - finagents-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8002/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  service-risk-engine:
+    build:
+      context: ./service-risk-engine
+      dockerfile: Dockerfile
+    container_name: finagents-service-risk-engine
+    restart: unless-stopped
+    ports:
+      - "9003:8003"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-finagents}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-finagents}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - finagents-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8003/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  service-reporting:
+    build:
+      context: ./service-reporting
+      dockerfile: Dockerfile
+    container_name: finagents-service-reporting
+    restart: unless-stopped
+    ports:
+      - "9005:8005"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-finagents}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-finagents}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      service-transactions:
+        condition: service_healthy
+      service-risk-engine:
+        condition: service_healthy
+    networks:
+      - finagents-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8005/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  service-llm-agents:
+    build:
+      context: ./service-llm-agents
+      dockerfile: Dockerfile
+    container_name: finagents-service-llm-agents
+    restart: unless-stopped
+    ports:
+      - "9004:8004"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-finagents}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-finagents}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      service-transactions:
+        condition: service_healthy
+      service-risk-engine:
+        condition: service_healthy
+      service-reporting:
+        condition: service_healthy
+    networks:
+      - finagents-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8004/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: finagents-api-gateway
+    restart: unless-stopped
+    ports:
+      - "9000:8000"
+    env_file:
+      - .env
+    depends_on:
+      service-auth:
+        condition: service_healthy
+      service-transactions:
+        condition: service_healthy
+      service-risk-engine:
+        condition: service_healthy
+      service-llm-agents:
+        condition: service_healthy
+      service-reporting:
+        condition: service_healthy
+    networks:
+      - finagents-net
+
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    container_name: finagents-dashboard
+    restart: unless-stopped
+    ports:
+      - "9006:8501"
+    environment:
+      API_GATEWAY_URL: http://api-gateway:8000
+    depends_on:
+      - api-gateway
+    networks:
+      - finagents-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8501/_stcore/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
